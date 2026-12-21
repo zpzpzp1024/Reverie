@@ -15,16 +15,22 @@ enum CarPlay {
     private static let cacheLifetime: TimeInterval = 2.0
     private static var cached: Bool = false
     private static var cachedAt: Date = .distantPast
-    
+    private static var lastLogged: Bool = false
+
     static var isActive: Bool {
         if Date().timeIntervalSince(cachedAt) < cacheLifetime {
             return cached
         }
-        
+
         let active: Bool = UIScreen.screens.count > 1
         cached = active
         cachedAt = .init()
-        
+
+        if active != lastLogged {
+            Log.info("carplay \(active ? "connected" : "disconnected")")
+            lastLogged = active
+        }
+
         return active
     }
 }

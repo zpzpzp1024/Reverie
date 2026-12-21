@@ -116,6 +116,70 @@ enum Backlight {
     }
 }
 
+enum WiFi {
+    private static var manager: AnyObject? {
+        for name in ["WiFiManager", "SBWiFiManager"] {
+            if let instance = SpringBoard.sharedInstance(name) {
+                return instance
+            }
+        }
+        return nil
+    }
+
+    /// Whether Wi-Fi is currently powered on.
+    static var isPowered: Bool? {
+        guard let manager: AnyObject = manager,
+              let fn: (@convention(c) (AnyObject, Selector) -> Bool) = SpringBoard.implementation("isPowered", on: manager)
+        else {
+            return nil
+        }
+        return fn(manager, sel_registerName("isPowered"))
+    }
+
+    /// SSID of the network Wi-Fi is currently associated with, if any.
+    static var currentSSID: String? {
+        guard let manager: AnyObject = manager else { return nil }
+
+        if let fn: (@convention(c) (AnyObject, Selector) -> NSString?) = SpringBoard.implementation("SSID", on: manager) {
+            return fn(manager, sel_registerName("SSID")) as String?
+        }
+        if let fn: (@convention(c) (AnyObject, Selector) -> NSString?) = SpringBoard.implementation("currentSSID", on: manager) {
+            return fn(manager, sel_registerName("currentSSID")) as String?
+        }
+        return nil
+    }
+
+    /// Joins a network. `WiFiManager` exposes several join flavours across iOS
+    /// versions; try the known ones and report which one landed.
+    static func join(ssid: String, password: String) {
+        guard let manager: AnyObject = manager else {
+            Log.info("wifi join: no WiFiManager, skipped")
+            return
+        }
+
+        let nsSSID: NSString = ssid as NSString
+        let nsPassword: NSString = password as NSString
+
+        if let fn: (@convention(c) (AnyObject, Selector, NSString, NSString) -> Void) = SpringBoard.implementation("join:password:", on: manager) {
+            fn(manager, sel_registerName("join:password:"), nsSSID, nsPassword)
+            Log.info("wifi join: join:password: SSID = \(ssid)")
+            return
+        }
+        if let fn: (@convention(c) (AnyObject, Selector, NSString, NSString, Bool) -> Void) = SpringBoard.implementation("join:password:isWEP:", on: manager) {
+            fn(manager, sel_registerName("join:password:isWEP:"), nsSSID, nsPassword, false)
+            Log.info("wifi join: join:password:isWEP: SSID = \(ssid)")
+            return
+        }
+        if let fn: (@convention(c) (AnyObject, Selector, NSString) -> Void) = SpringBoard.implementation("join:", on: manager) {
+            fn(manager, sel_registerName("join:"), nsSSID)
+            Log.info("wifi join: join: SSID = \(ssid) (password ignored)")
+            return
+        }
+
+        Log.info("wifi join: no supported selector, skipped")
+    }
+}
+
 enum Media {
     private static var controller: AnyObject? {
         SpringBoard.sharedInstance("SBMediaController")

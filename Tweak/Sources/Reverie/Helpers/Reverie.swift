@@ -129,8 +129,11 @@ struct Reverie {
         
         medCache = Media.isPlaying
         
-        // Airplane mode is deliberately untouched: toggling it tears down
-        // Wi-Fi and Bluetooth, which is what breaks wireless CarPlay on wake.
+        // Radios are switched off as part of sleeping, not via airplane mode:
+        // we only touch Wi-Fi and Bluetooth (leaving cellular alone) and
+        // restore the exact previous state on wake.
+        Radios.turnOff()
+        
         if !LockScreen.isLocked {
             LockScreen.lock()
         }
@@ -170,8 +173,10 @@ struct Reverie {
         
         settleWorkItem?.cancel()
         status = reason
-        
+
         Log.info("waking, reason = \(reason)")
+
+        Radios.restore()
         
         if reason == .userWoken {
             holdUntil = .init(timeIntervalSinceNow: 90)

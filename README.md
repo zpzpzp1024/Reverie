@@ -23,8 +23,9 @@
 
 | 事件 | 动作 |
 | --- | --- |
-| 插上电源 | 退出休眠，屏幕保持熄灭 |
-| 拔电 + 锁屏 + 没有 CarPlay + 9 秒宽限 | 进入休眠 |
+| 解锁 | 打开 Wi-Fi/蓝牙，尝试连接设置里填写的车机网络（留空则交给系统自动重连） |
+| 插上电源 | 退出休眠，恢复休眠前关闭的 Wi-Fi/蓝牙，屏幕保持熄灭 |
+| 拔电 + 锁屏 + 没有 CarPlay + 9 秒宽限 | 进入休眠，关闭 Wi-Fi/蓝牙 |
 | 连按音量减 5 次、控制中心开关、设置页按钮 | 手动唤醒：亮屏、解锁，90 秒内不再自动休眠 |
 | 自动唤醒（插电） | 20 秒内不再自动休眠，留出 CarPlay 重连时间 |
 
@@ -32,8 +33,9 @@
 
 - **9 秒宽限** = 3 秒轮询 × 3 次，用来等车机走完关机流程；期间一旦插电或 CarPlay 还在，计数清零
 - **休眠** 调用 `IOPMSleepSystem` 挂起应用处理器（AP），相当于 iOS 自己的锁屏待机状态，只是由我们主动发起，不必等系统空闲
-- **不动射频**：不切飞行模式、不关 Wi-Fi/蓝牙。切飞行模式断开的正是无线 CarPlay 依赖的蓝牙握手和 Wi-Fi 传输，唤醒后会连不上车机
-- **CarPlay 检测** 通过 SpringBoard 多出来的外接 `UIScreen` 判断，带 2 秒缓存
+- **休眠关射频**：进入休眠时关闭 Wi-Fi 和蓝牙，唤醒时恢复休眠前的状态（原本就关着的不会被动打开）。不切飞行模式，蜂窝保留。无线 CarPlay 会话因此会断开，唤醒后由车机重新连接，插电后的 20 秒保护期就是留给重连的
+- **解锁恢复**：3 秒轮询检测锁屏→解锁的跳变，解锁后无条件打开 Wi-Fi/蓝牙，然后按设置里的 SSID/密码主动 join（5 秒内不重复触发）。SSID 留空则跳过 join，仅打开射频；CarPlay 已连接时也跳过，避免打断会话
+- **CarPlay 检测** 通过 SpringBoard 多出来的外接 `UIScreen` 判断，带 2 秒缓存，连接/断开变化会记日志（休眠期间轮询停摆，断开事件在唤醒后补记）
 - 休眠期间 `IOPMSleepSystem` 不可达（查找、SSH、远程推送全部停止），插电是唯一可靠的自动唤醒源
 
 ## 设置项
@@ -46,7 +48,9 @@
 | 接上电源时唤醒 | 开 | 检测到充电立即退出休眠。这是整套方案的核心，建议保持开启 |
 | 拔掉电源时休眠 | 开 | 断电后按规则进入休眠 |
 | 仅在锁屏时休眠 | 开 | 亮屏使用中不休眠，防止正在操作时被挂起 |
-| 使用 CarPlay 时也休眠 | 关 | 开启后忽略 CarPlay 会话强制休眠，**CarPlay 必然断开**。只在完全不用 CarPlay，或怀疑 CarPlay 检测误判导致永不休眠时才打开 |
+| 使用 CarPlay 时也休眠 | 关 | 开启后忽略 CarPlay 会话强制休眠，会同时关掉 Wi-Fi/蓝牙，**CarPlay 必然断开**。只在完全不用 CarPlay，或怀疑 CarPlay 检测误判导致永不休眠时才打开 |
+| 网络名称 (SSID) | 空 | 车机热点的名称。解锁后主动连接，留空则交给系统自动重连 |
+| 密码 | 空 | 上面网络的密码，输入框为密文 |
 | 立即休眠 | 按钮 | 主动挂起，之后插电或连按音量减 5 次唤醒 |
 | 应用（右上角） | — | 保存配置并 Respring |
 
@@ -87,11 +91,23 @@ log stream --info --style compact --predicate 'subsystem == "lilliana.reverie"'
 
 注意：**USB 线也算充电**，接着电脑永远不会休眠。要在电池状态下测，事后再读日志文件。
 
+解锁后（3 秒内），预期序列：
+
+```
+unlock detected: ensuring radios on
+radios ensured on: wifi = true, bluetooth = true
+wifi join: join:password: SSID = <车机网络名>
+wifi associated SSID = <车机网络名>, target = <车机网络名>
+carplay connected
+```
+
 锁屏状态下拔电，预期序列：
 
 ```
 charger state changed, charging = false
+carplay disconnected
 sleeping, reason = autoSlept
+radios off: wifi = true, bluetooth = true
 IOPMSleepSystem
 ```
 
@@ -100,6 +116,7 @@ IOPMSleepSystem
 ```
 charger state changed, charging = true
 waking, reason = autoWoken
+radios restored: wifi = true, bluetooth = true
 ```
 
 判读：
@@ -111,6 +128,13 @@ waking, reason = autoWoken
 | `sleeping` 后没有 `IOPMSleepSystem` | 被 CarPlay 拦截，或 IOPM 连接没建立（看上一条 `IORegisterForSystemPower connect = 0`） |
 | 反复 `carplay is active, staying awake` 但并没在用车机 | CarPlay 误判，可临时打开"使用 CarPlay 时也休眠" |
 | `IOPMSleepSystem` 后立刻 `waking` | 刚睡就被叫醒，多半是供电接触不良或车机反复试探 |
+| `radios off` 里 wifi/bluetooth 都是 `false` | 休眠前射频本来就关着，或私有类没找到（对照 ` restored` 那行是否也是 false） |
+| 有 `radios off: ... = true` 但没有对应的 `radios restored` | 唤醒链路没走 `wake()`，检查 `/var/mobile/Library/Logs/Reverie.radios` 是否存在；存在时下次启动会自动补恢复 |
+| 解锁后没有 `unlock detected` | 轮询没捕捉到锁→解锁跳变（3 秒一次，短暂解锁可能漏掉），或 tweak 未启用 |
+| 有 `radios ensured on` 但没有 `wifi join` | SSID 留空，或当时 CarPlay 已连接（这两种情况会跳过 join，属正常） |
+| `wifi join: no supported selector` | 当前 iOS 版本的 `WiFiManager` 没有已知 join 方法，主动连接不可用；把 SSID 留空改用系统自动重连 |
+| `wifi associated SSID` 与 `target` 不一致 | 主动 join 失败；查密码是否正确，或改留空让系统自动重连 |
+| 只有 `carplay connected` 没有后续 `disconnected` | 会话仍在，或休眠期间轮询停摆——断开事件会在唤醒后补记 |
 
 > `IOPMSleepSystem` 这行是调用前写入的，代表"请求已发出"，不构成内核确认。真要确认睡实了，看日志时间戳的空档、SSH 是否冻结、以及一夜掉电（正常 1–3%）。
 
@@ -124,9 +148,9 @@ waking, reason = autoWoken
 
 先查熄火后 USB 是否还供电（充电中就永不休眠）；再翻日志，看是没睡，还是睡了被反复叫醒。
 
-**为什么休眠不关 Wi-Fi 和蓝牙**
+**为什么休眠要关 Wi-Fi 和蓝牙**
 
-有意为之。关射频省不了多少电（AP 挂起才是大头），却会在唤醒后破坏无线 CarPlay 的重连路径，而且一旦唤醒链路异常，设备会卡在离线状态、只能手动恢复。
+休眠时关掉射频省电，唤醒时恢复休眠前的状态。无线 CarPlay 会话会因此断开，唤醒后由车机重新发起连接。状态会落盘到 `/var/mobile/Library/Logs/Reverie.radios`，即使 SpringBoard 在休眠期间重启，下次启动也会补恢复，不会让射频一直关着。
 
 **和普通锁屏待机有什么区别**
 

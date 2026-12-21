@@ -2,7 +2,19 @@ import Preferences
 
 final class RootListController: PSListController {
     private var ruleSpecifierIDs: [String] {
-        ["wakeOnCharge", "sleepOnUnplug", "休眠规则", "sleepOnlyWhenLocked", "sleepWithCarPlay"]
+        ["wakeOnCharge", "sleepOnUnplug", "休眠规则", "sleepOnlyWhenLocked", "sleepWithCarPlay",
+         "车机网络", "wifiSSID", "wifiPassword"]
+    }
+
+    private var carWiFiCells: [JinxCell] {
+        [
+            GroupCell(
+                name: "车机网络",
+                footerText: "解锁后自动打开 Wi-Fi 与蓝牙，并连接下面的网络以恢复 CarPlay。留空则不主动连接，交给系统自动重连。"
+            ),
+            TextCell(name: "网络名称 (SSID)", key: "wifiSSID", defaultValue: "", isSecure: false),
+            TextCell(name: "密码", key: "wifiPassword", defaultValue: "", isSecure: true)
+        ]
     }
     
     private var ruleCells: [JinxCell] {
@@ -11,7 +23,7 @@ final class RootListController: PSListController {
             ToggleCell(name: "拔掉电源时休眠", key: "sleepOnUnplug", defaultValue: true),
             GroupCell(
                 name: "休眠规则",
-                footerText: "Reverie 只在设备闲置时进入休眠。休眠会关闭 Wi-Fi 与蓝牙，要保住 CarPlay 会话就不要打开下面的选项。"
+                footerText: "Reverie 只在设备闲置时进入休眠。休眠时会关闭 Wi-Fi 与蓝牙，唤醒后自动恢复，无线 CarPlay 会在唤醒后重新连接。"
             ),
             ToggleCell(name: "仅在锁屏时休眠", key: "sleepOnlyWhenLocked", defaultValue: true),
             ToggleCell(name: "使用 CarPlay 时也休眠", key: "sleepWithCarPlay", defaultValue: false)
@@ -36,6 +48,7 @@ final class RootListController: PSListController {
             
             if PrefsHelper.getValue(for: "isEnabled", fallback: true) as? Bool == true {
                 SpecifierFactory.add(ruleCells, to: &specifiers, in: self)
+                SpecifierFactory.add(carWiFiCells, to: &specifiers, in: self)
             }
             
             SpecifierFactory.add([
@@ -79,9 +92,10 @@ final class RootListController: PSListController {
         
         if value as? Bool == true {
             var newSpecifiers: NSMutableArray = .init()
-            
+
             SpecifierFactory.add(ruleCells, to: &newSpecifiers, in: self)
-            
+            SpecifierFactory.add(carWiFiCells, to: &newSpecifiers, in: self)
+
             self.insertContiguousSpecifiers(newSpecifiers as? [Any], afterSpecifierID: "isEnabled", animated: true)
         } else {
             let hiddenIDs: [Any] = self.specifiers(forIDs: ruleSpecifierIDs)
