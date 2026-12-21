@@ -18,7 +18,9 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-14
+    # macos-14 was retired by GitHub on 2026-11-02; jobs pinned to it are
+    # cancelled before any step runs. macos-15 is the current stable arm64 image.
+    runs-on: macos-15
     env:
       THEOS: ${{ github.workspace }}/theos
       THEOS_SDK: iPhoneOS16.5.sdk
